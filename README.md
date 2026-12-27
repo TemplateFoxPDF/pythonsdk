@@ -19,6 +19,8 @@ poetry add templatefox
 
 ## Quick Start
 
+Get your API key from the [dashboard](https://app.templatefox.com/dashboard/api).
+
 ```python
 from templatefox import ApiClient, Configuration
 from templatefox.api import PDFApi
@@ -50,7 +52,7 @@ with ApiClient(config) as client:
 ## Features
 
 - **Template-based PDF generation** - Create templates with dynamic variables, generate PDFs with your data
-- **Multiple export options** - Get a signed URL (default) or raw binary PDF
+- **Signed download URLs** - Each PDF comes back as a signed URL with a configurable expiration
 - **S3 integration** - Upload generated PDFs directly to your own S3-compatible storage
 - **Type hints** - Full type annotations for IDE support
 
@@ -66,11 +68,29 @@ response = api.create_pdf(
     CreatePdfRequest(
         template_id='TEMPLATE_ID',
         data={'name': 'John Doe'},
-        export_type='url',       # 'url' or 'binary'
         expiration=86400,        # URL expiration in seconds (default: 24h)
         filename='invoice-001'   # Custom filename
     )
 )
+```
+
+`create_pdf` only parses JSON, so it cannot return the `binary` export type. To get the PDF bytes
+in the response itself, use `create_pdf_without_preload_content`. It does not raise on HTTP errors,
+so check the status:
+
+```python
+raw = api.create_pdf_without_preload_content(
+    CreatePdfRequest(
+        template_id='TEMPLATE_ID',
+        data={'name': 'John Doe'},
+        export_type='binary'
+    )
+)
+if raw.status != 200:
+    raise RuntimeError(f'{raw.status}: {raw.data.decode()}')
+
+with open('invoice.pdf', 'wb') as f:
+    f.write(raw.data)
 ```
 
 ### Templates
@@ -122,7 +142,7 @@ integrations_api.save_s3_config(
     S3ConfigRequest(
         endpoint_url='https://s3.amazonaws.com',
         access_key_id='AKIAIOSFODNN7EXAMPLE',
-        secret_access_key='your-secret-key',
+        secret_access_key='your-secret-access-key',
         bucket_name='my-pdf-bucket',
         default_prefix='generated/pdfs/'
     )
@@ -154,19 +174,21 @@ config.api_key['ApiKeyAuth'] = os.environ.get('TEMPLATEFOX_API_KEY')
 from templatefox.exceptions import ApiException
 
 try:
-    response = api.create_pdf(CreatePdfRequest(...))
+    response = api.create_pdf(CreatePdfRequest(template_id='TEMPLATE_ID', data={}))
 except ApiException as e:
-    if e.status == 402:
+    if e.status == 401:
+        print('Invalid API key')
+    elif e.status == 402:
         print('Insufficient credits')
     elif e.status == 403:
-        print('Access denied - check your API key')
-    elif e.status == 404:
-        print('Template not found')
+        print('Template not found or not accessible with this API key')
     else:
-        print(f'Error: {e.reason}')
+        print(f'Error {e.status}: {e.body}')
 ```
 
-## Async Support
+## Using with asyncio
+
+The client is synchronous. In an asyncio application, run the calls in a worker thread:
 
 ```python
 import asyncio
@@ -178,12 +200,13 @@ async def generate_pdfs():
     config = Configuration()
     config.api_key['ApiKeyAuth'] = 'your-api-key'
 
-    async with ApiClient(config) as client:
+    with ApiClient(config) as client:
         api = PDFApi(client)
-        # Use async methods
-        response = await api.create_pdf(
-            CreatePdfRequest(template_id='...', data={...})
+        response = await asyncio.to_thread(
+            api.create_pdf,
+            CreatePdfRequest(template_id='TEMPLATE_ID', data={'name': 'John Doe'})
         )
+        print(response.url)
 
 asyncio.run(generate_pdfs())
 ```
@@ -192,7 +215,7 @@ asyncio.run(generate_pdfs())
 
 - [API Documentation](https://templatefox.com/docs)
 - [Swagger UI](https://api.templatefox.com/docs)
-- [Dashboard](https://templatefox.com/dashboard)
+- [Get your API key](https://app.templatefox.com/dashboard/api)
 
 ## Support
 
